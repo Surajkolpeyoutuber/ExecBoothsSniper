@@ -17,7 +17,7 @@ _G.__PS99_BOOTH_SNIPER_RUNNING = true
 local ScriptMeta = {
     Version            = "1.0.0",
     Debug              = true,   -- Console logs for scans, skips & matches
-    DryRun             = true,   -- TRUE = test mode (no gems spent). Set FALSE for live sniping.
+    DryRun             = false,   -- TRUE = test mode (no gems spent). Set FALSE for live sniping.
     LoaderURL          = "https://raw.githubusercontent.com/Surajkolpeyoutuber/ExecBoothsSniper/main/sniper.lua",     -- Fill later with your raw hosted URL for queue_on_teleport auto-reinject
 
     -- Pacing & Safety (anti-detection / rate-limit friendly)
