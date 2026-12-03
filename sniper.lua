@@ -18,7 +18,7 @@ local ScriptMeta = {
     Version            = "1.0.0",
     Debug              = true,   -- Console logs for scans, skips & matches
     DryRun             = true,   -- TRUE = test mode (no gems spent). Set FALSE for live sniping.
-    LoaderURL          = "",     -- Fill later with your raw hosted URL for queue_on_teleport auto-reinject
+    LoaderURL          = "https://raw.githubusercontent.com/Surajkolpeyoutuber/ExecBoothsSniper/main/sniper.lua",     -- Fill later with your raw hosted URL for queue_on_teleport auto-reinject
 
     -- Pacing & Safety (anti-detection / rate-limit friendly)
     ScanLoopInterval   = 1.25,   -- Fallback periodic full-scan interval (seconds)
