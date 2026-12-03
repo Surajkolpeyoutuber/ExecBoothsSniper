@@ -1,6 +1,5 @@
 --============================================================================--
---  PS99 Headless Booths Sniper v1.1 (Ultra-Fast Boot | Single-File Loadstring)
---  Optimizations: Lazy RAP, Lazy Directory, O(1) Rule Index, Non-Blocking I/O
+--  PS99 Headless Booths Sniper v1.2 (Instant Boot | Live Broadcast Hook)
 --============================================================================--
 
 if _G.__PS99_BOOTH_SNIPER_RUNNING then
@@ -13,19 +12,19 @@ _G.__PS99_BOOTH_SNIPER_RUNNING = true
 -- 1. SCRIPT META & RUNTIME CONTROLS
 --------------------------------------------------------------------------------
 local ScriptMeta = {
-    Version            = "1.1.0",
-    Debug              = true,  -- Console logs for scans & matches
-    DryRun             = false,  -- Set to false when ready to spend real gems
+    Version            = "1.2.0",
+    Debug              = true,   -- F9 console logs
+    DryRun             = false,  -- FALSE = LIVE BUYING ENABLED
     LoaderURL          = "https://raw.githubusercontent.com/Surajkolpeyoutuber/ExecBoothsSniper/main/sniper.lua",
 
-    -- Fast Pacing & Anti-Detection Guardrails
-    ScanLoopInterval   = 0.5,   -- Fast fallback scan interval (seconds)
-    PurchaseCooldown   = 0.15,  -- Min gap between back-to-back purchase calls (seconds)
-    FailedUIDCooldown  = 12,    -- Debounce failed listing UID (seconds)
-    BoughtUIDCooldown  = 90,    -- Debounce already-bought listing UID (seconds)
-    RAPRefreshInterval = 180,   -- Refresh RAP cache every 3 minutes
-    ServerHopDelay     = 45,    -- Hop after X seconds idle in a Plaza server
-    VisitedTTL         = 1200,  -- Remember visited JobIds for 20 minutes
+    -- Fast Pacing & Safety
+    ScanLoopInterval   = 0.4,
+    PurchaseCooldown   = 0.15,
+    FailedUIDCooldown  = 10,
+    BoughtUIDCooldown  = 90,
+    RAPRefreshInterval = 180,
+    ServerHopDelay     = 45,
+    VisitedTTL         = 1200,
     VisitedCacheFile   = "ps99_sniper_visited_servers.json",
 }
 
@@ -51,7 +50,7 @@ local queueTeleport = queue_on_teleport
 local hasFileAPI = (typeof(readfile) == "function" and typeof(writefile) == "function")
 
 --------------------------------------------------------------------------------
--- 3. CONFIG DEFAULTS & DEEP MERGE (NEVER OVERWRITES USER SETTINGS)
+-- 3. CONFIG DEFAULTS & DEEP MERGE
 --------------------------------------------------------------------------------
 local DefaultSettings = {
     MinimumGems = 0,
@@ -75,9 +74,7 @@ local DefaultSettings = {
 }
 
 local function deepMerge(defaults, user)
-    if typeof(user) ~= "table" then
-        user = {}
-    end
+    if typeof(user) ~= "table" then user = {} end
     for k, v in pairs(defaults) do
         if user[k] == nil then
             user[k] = (typeof(v) == "table") and deepMerge(v, {}) or v
@@ -111,51 +108,37 @@ end
 function Utils.formatNumber(n)
     n = tonumber(n) or 0
     local absN = math.abs(n)
-    if absN >= 1e12 then
-        return string.format("%.2fT", n / 1e12)
-    elseif absN >= 1e9 then
-        return string.format("%.2fB", n / 1e9)
-    elseif absN >= 1e6 then
-        return string.format("%.2fM", n / 1e6)
-    elseif absN >= 1e3 then
-        return string.format("%.2fK", n / 1e3)
-    end
+    if absN >= 1e12 then return string.format("%.2fT", n / 1e12)
+    elseif absN >= 1e9 then return string.format("%.2fB", n / 1e9)
+    elseif absN >= 1e6 then return string.format("%.2fM", n / 1e6)
+    elseif absN >= 1e3 then return string.format("%.2fK", n / 1e3) end
     return tostring(math.floor(n))
 end
 
 function Utils.safeHttpRequest(reqTable)
-    if not httpRequest then
-        return false, "No HTTP request function available"
-    end
+    if not httpRequest then return false, "No HTTP function" end
     local ok, res = pcall(httpRequest, reqTable)
-    if not ok then
-        return false, res
-    end
+    if not ok then return false, res end
     return true, res
 end
 
 function Utils.serializeLua(val, indent)
     indent = indent or ""
     local t = typeof(val)
-    if t == "nil" then
-        return "nil"
-    elseif t == "boolean" or t == "number" then
-        return tostring(val)
-    elseif t == "string" then
-        return string.format("%q", val)
+    if t == "nil" then return "nil"
+    elseif t == "boolean" or t == "number" then return tostring(val)
+    elseif t == "string" then return string.format("%q", val)
     elseif t == "table" then
         local parts = {}
         local nextIndent = indent .. "    "
-        local isArray = (#val > 0)
-        if isArray then
+        if #val > 0 then
             for i = 1, #val do
                 table.insert(parts, nextIndent .. Utils.serializeLua(val[i], nextIndent))
             end
         else
             for k, v in pairs(val) do
                 local keyStr = (typeof(k) == "string" and k:match("^[%a_][%w_]*$"))
-                    and k
-                    or ("[" .. Utils.serializeLua(k, nextIndent) .. "]")
+                    and k or ("[" .. Utils.serializeLua(k, nextIndent) .. "]")
                 table.insert(parts, nextIndent .. keyStr .. " = " .. Utils.serializeLua(v, nextIndent))
             end
         end
@@ -178,7 +161,7 @@ function Utils.toLowerSet(list)
 end
 
 --------------------------------------------------------------------------------
--- 5. CENTRALIZED PS99 GAME ADAPTER (LAZY-LOADED HEAVY MODULES)
+-- 5. CENTRALIZED PS99 GAME ADAPTER (INSTANT DIRECT NETWORK + LIVE STREAM)
 --------------------------------------------------------------------------------
 local GameAdapter = {
     PlaceIds = {
@@ -193,13 +176,15 @@ local GameAdapter = {
         StarterPetPick = "SelectStarterPet",
     },
 
-    LibraryRef  = nil,
-    Modules     = {},
-    LazyTried   = {},
-    CoreReady   = false,
+    NetworkFolder = nil,
+    LibraryRef    = nil,
+    Modules       = {},
+    LazyTried     = {},
+    LiveBooths    = {}, -- Populated from Booths_Broadcast & BoothCmds
+    DiagPrinted   = false,
 }
 
-local function requireByPath(root, pathList)
+local function requireSafe(root, pathList)
     local cur = root
     for _, name in ipairs(pathList) do
         cur = cur and cur:FindFirstChild(name)
@@ -211,85 +196,48 @@ local function requireByPath(root, pathList)
     return nil
 end
 
--- Fast core init: ONLY loads Network, Save, and BoothCmds (skips heavy Directory)
-function GameAdapter.InitCore()
-    if GameAdapter.CoreReady then return true end
-
-    local Library = ReplicatedStorage:FindFirstChild("Library")
-    if not Library then return false end
-    GameAdapter.LibraryRef = Library
-
-    if not GameAdapter.Modules.Network then
-        GameAdapter.Modules.Network = requireByPath(Library, {"Client", "Network"})
-    end
-    if not GameAdapter.Modules.Save then
-        GameAdapter.Modules.Save = requireByPath(Library, {"Client", "Save"})
-    end
-    if not GameAdapter.Modules.BoothCmds then
-        GameAdapter.Modules.BoothCmds = requireByPath(Library, {"Client", "BoothCmds"})
-    end
-
-    if GameAdapter.Modules.Save and GameAdapter.Modules.BoothCmds then
-        GameAdapter.CoreReady = true
-        return true
-    end
-    return false
+-- Instant non-blocking init: grabs ReplicatedStorage.Network directly
+function GameAdapter.InitFast()
+    GameAdapter.NetworkFolder = ReplicatedStorage:FindFirstChild("Network")
+    GameAdapter.LibraryRef    = ReplicatedStorage:FindFirstChild("Library")
+    return GameAdapter.NetworkFolder ~= nil
 end
 
--- Lazy loaders for heavy modules (Directory, Items, RAPCmds)
 function GameAdapter.GetLazyModule(key, pathList)
-    if GameAdapter.Modules[key] then
-        return GameAdapter.Modules[key]
+    if GameAdapter.Modules[key] then return GameAdapter.Modules[key] end
+    if GameAdapter.LazyTried[key] then return nil end
+    if not GameAdapter.LibraryRef then
+        GameAdapter.LibraryRef = ReplicatedStorage:FindFirstChild("Library")
     end
-    if GameAdapter.LazyTried[key] or not GameAdapter.LibraryRef then
-        return nil
-    end
+    if not GameAdapter.LibraryRef then return nil end
     GameAdapter.LazyTried[key] = true
-    local mod = requireByPath(GameAdapter.LibraryRef, pathList)
+    local mod = requireSafe(GameAdapter.LibraryRef, pathList)
     GameAdapter.Modules[key] = mod
     return mod
 end
 
-function GameAdapter.GetRAPCmds()
-    return GameAdapter.GetLazyModule("RAPCmds", {"Client", "RAPCmds"})
-end
-
-function GameAdapter.GetItemsModule()
-    return GameAdapter.GetLazyModule("Items", {"Items"})
-end
-
-function GameAdapter.GetDirectory()
-    return GameAdapter.GetLazyModule("Directory", {"Directory"})
-end
+function GameAdapter.GetSaveModule()    return GameAdapter.GetLazyModule("Save", {"Client", "Save"}) end
+function GameAdapter.GetBoothCmds()     return GameAdapter.GetLazyModule("BoothCmds", {"Client", "BoothCmds"}) end
+function GameAdapter.GetRAPCmds()       return GameAdapter.GetLazyModule("RAPCmds", {"Client", "RAPCmds"}) end
+function GameAdapter.GetItemsModule()   return GameAdapter.GetLazyModule("Items", {"Items"}) end
+function GameAdapter.GetDirectory()     return GameAdapter.GetLazyModule("Directory", {"Directory"}) end
 
 function GameAdapter.GetRemote(name)
-    local network = ReplicatedStorage:FindFirstChild("Network")
-    return network and network:FindFirstChild(name) or nil
+    local net = GameAdapter.NetworkFolder or ReplicatedStorage:FindFirstChild("Network")
+    return net and net:FindFirstChild(name) or nil
 end
 
-function GameAdapter.InvokeRemote(name, ...)
-    local Net = GameAdapter.Modules.Network
-    if Net and typeof(Net.Invoke) == "function" then
-        return pcall(Net.Invoke, name, ...)
-    end
+function GameAdapter.InvokeDirect(name, ...)
     local remote = GameAdapter.GetRemote(name)
     if remote and remote:IsA("RemoteFunction") then
         return pcall(remote.InvokeServer, remote, ...)
     end
-    return false, "Remote not found: " .. tostring(name)
+    return false, "RemoteFunction not found: " .. tostring(name)
 end
 
-function GameAdapter.IsInNormalPlaza()
-    return game.PlaceId == GameAdapter.PlaceIds.NormalPlaza
-end
-
-function GameAdapter.IsInProPlaza()
-    return game.PlaceId == GameAdapter.PlaceIds.ProPlaza
-end
-
-function GameAdapter.IsInAnyPlaza()
-    return GameAdapter.IsInNormalPlaza() or GameAdapter.IsInProPlaza()
-end
+function GameAdapter.IsInNormalPlaza() return game.PlaceId == GameAdapter.PlaceIds.NormalPlaza end
+function GameAdapter.IsInProPlaza()    return game.PlaceId == GameAdapter.PlaceIds.ProPlaza end
+function GameAdapter.IsInAnyPlaza()    return GameAdapter.IsInNormalPlaza() or GameAdapter.IsInProPlaza() end
 
 function GameAdapter.GetCurrentPlazaLabel()
     if GameAdapter.IsInProPlaza() then return "Pro Plaza" end
@@ -298,7 +246,7 @@ function GameAdapter.GetCurrentPlazaLabel()
 end
 
 function GameAdapter.GetSaveData()
-    local Save = GameAdapter.Modules.Save
+    local Save = GameAdapter.GetSaveModule()
     if Save and typeof(Save.Get) == "function" then
         local ok, data = pcall(Save.Get)
         if ok and typeof(data) == "table" then
@@ -352,22 +300,18 @@ function GameAdapter.GetOwnedCount(className, itemId, targetTier, targetShiny)
             end
         end
     end
-
     return total
 end
 
 function GameAdapter.HandleStarterPetIfNeeded()
-    local save = GameAdapter.GetSaveData()
-    if not save then return end
-    local pets = save.Inventory and save.Inventory.Pet
-    if typeof(pets) == "table" and next(pets) ~= nil then
-        return -- Already has pets; zero delay
-    end
-    Utils.log("Loader", "Fresh alt detected. Selecting starter pet...")
-    pcall(function()
-        GameAdapter.InvokeRemote(GameAdapter.Remotes.StarterPetPick, "Cat")
+    task.spawn(function()
+        local save = GameAdapter.GetSaveData()
+        if not save then return end
+        local pets = save.Inventory and save.Inventory.Pet
+        if typeof(pets) == "table" and next(pets) ~= nil then return end
+        Utils.log("Loader", "Fresh alt detected. Selecting starter pet...")
+        GameAdapter.InvokeDirect(GameAdapter.Remotes.StarterPetPick, "Cat")
     end)
-    task.wait(0.8)
 end
 
 function GameAdapter.GetDirectoryEntry(className, itemId)
@@ -387,11 +331,7 @@ function GameAdapter.GetDirectoryEntry(className, itemId)
 end
 
 function GameAdapter.GetPetExtraCategory(className, itemId)
-    if string.lower(tostring(className)) ~= "pet" then
-        return nil
-    end
-
-    -- Fast prefix check first (avoids requiring Directory when obvious)
+    if string.lower(tostring(className)) ~= "pet" then return nil end
     local lowerId = string.lower(tostring(itemId))
     if lowerId:sub(1, 10) == "gargantuan" then return "GargantuanPet" end
     if lowerId:sub(1, 7) == "titanic" then return "TitanicPet" end
@@ -407,6 +347,7 @@ function GameAdapter.GetPetExtraCategory(className, itemId)
     return nil
 end
 
+-- Universal PS99 Listing Normalizer (handles Item objects, raw tables & ItemData)
 function GameAdapter.NormalizeListing(sellerId, listingUID, rawListing)
     if typeof(rawListing) ~= "table" then return nil end
 
@@ -421,6 +362,9 @@ function GameAdapter.NormalizeListing(sellerId, listingUID, rawListing)
             className = itemObj._class
         elseif typeof(itemObj.ClassName) == "string" then
             className = itemObj.ClassName
+        elseif typeof(itemObj.GetClass) == "function" then
+            local okC, cObj = pcall(itemObj.GetClass, itemObj)
+            if okC and cObj then className = tostring(cObj.Name or cObj) end
         end
 
         local dataTbl = itemObj._data or itemObj
@@ -431,27 +375,35 @@ function GameAdapter.NormalizeListing(sellerId, listingUID, rawListing)
             sh     = dataTbl.sh
             qty    = dataTbl._am
         end
+        if not itemId and typeof(itemObj.GetId) == "function" then
+            local okId, resId = pcall(itemObj.GetId, itemObj)
+            if okId then itemId = resId end
+        end
     end
 
     if typeof(itemData) == "table" then
         className = className or itemData.class or itemData.Class
         local inner = itemData.data or itemData
-        itemId = itemId or inner.id
-        pt     = pt or inner.pt
-        tn     = tn or inner.tn
-        sh     = (sh ~= nil) and sh or inner.sh
-        qty    = qty or inner._am
+        itemId = itemId or inner.id or itemData.id
+        pt     = pt or inner.pt or itemData.pt
+        tn     = tn or inner.tn or itemData.tn
+        sh     = (sh ~= nil) and sh or (inner.sh ~= nil and inner.sh or itemData.sh)
+        qty    = qty or inner._am or itemData._am
     end
+
+    -- Fallback if rawListing itself is flat
+    itemId    = itemId or rawListing.id or rawListing.ItemId
+    className = className or rawListing.class or rawListing.Class
 
     if not className or not itemId then return nil end
 
     qty = tonumber(rawListing.Amount or qty) or 1
     if qty < 1 then qty = 1 end
 
-    local unitPrice = tonumber(rawListing.DiamondCost or rawListing.Price or rawListing.Cost)
+    local unitPrice = tonumber(rawListing.DiamondCost or rawListing.Price or rawListing.Cost or rawListing.Gems)
     if not unitPrice or unitPrice <= 0 then return nil end
 
-    local isPet = (string.lower(className) == "pet")
+    local isPet = (string.lower(tostring(className)) == "pet")
     local tier  = isPet and (tonumber(pt) or 0) or (tonumber(tn) or tonumber(pt) or 0)
     local shiny = (sh == true)
     local readyTime = tonumber(rawListing.ReadyTimestamp or rawListing.PurchaseTimestamp or rawListing.Timestamp) or 0
@@ -473,91 +425,133 @@ function GameAdapter.NormalizeListing(sellerId, listingUID, rawListing)
     }
 end
 
-function GameAdapter.GetAllBoothListings()
-    local results = {}
-    local BoothCmds = GameAdapter.Modules.BoothCmds
-    local localUserId = Players.LocalPlayer and Players.LocalPlayer.UserId or 0
-    if not BoothCmds then return results end
+-- Extract booths from BoothCmds (tries all PS99 method names) + LiveBooths stream
+function GameAdapter.CollectBoothSources()
+    local merged = {}
 
-    local boothsTable = nil
-    if typeof(BoothCmds.GetAll) == "function" then
-        local ok, data = pcall(BoothCmds.GetAll)
-        if ok and typeof(data) == "table" then
-            boothsTable = data
-        end
-    elseif typeof(BoothCmds.State) == "table" then
-        boothsTable = BoothCmds.State
+    -- Source A: LiveBooths captured via Booths_Broadcast
+    for ownerId, booth in pairs(GameAdapter.LiveBooths) do
+        merged[ownerId] = booth
     end
 
-    if typeof(boothsTable) ~= "table" then return results end
+    -- Source B: BoothCmds module
+    local BoothCmds = GameAdapter.GetBoothCmds()
+    if typeof(BoothCmds) == "table" then
+        local candidateTable = nil
+        for _, fnName in ipairs({"GetAll", "GetState", "All"}) do
+            if typeof(BoothCmds[fnName]) == "function" then
+                local ok, data = pcall(BoothCmds[fnName])
+                if ok and typeof(data) == "table" and next(data) ~= nil then
+                    candidateTable = data
+                    break
+                end
+            end
+        end
+        if not candidateTable and typeof(BoothCmds.State) == "table" then
+            candidateTable = BoothCmds.State
+        end
 
-    for key, booth in pairs(boothsTable) do
-        if typeof(booth) == "table" then
-            local ownerId = tonumber(booth.PlayerID or booth.Owner or key) or 0
-            if ownerId ~= 0 and ownerId ~= localUserId then
-                local listings = booth.Listings
-                if typeof(listings) == "table" then
-                    for listingUID, rawListing in pairs(listings) do
-                        local norm = GameAdapter.NormalizeListing(ownerId, listingUID, rawListing)
-                        if norm then
-                            table.insert(results, norm)
-                        end
+        if typeof(candidateTable) == "table" then
+            for key, booth in pairs(candidateTable) do
+                if typeof(booth) == "table" then
+                    local ownerId = tonumber(booth.PlayerID or booth.Owner or booth.UserId or key) or 0
+                    if ownerId ~= 0 then
+                        merged[ownerId] = booth
                     end
                 end
             end
         end
     end
 
-    return results
+    return merged
 end
 
-function GameAdapter.SubscribeBoothUpdates(callback)
-    local Net = GameAdapter.Modules.Network
-    if Net and typeof(Net.Fired) == "function" then
-        local ok, signal = pcall(Net.Fired, GameAdapter.Remotes.BoothUpdateEvt)
-        if ok and signal and typeof(signal.Connect) == "function" then
-            return signal:Connect(function(...)
-                task.spawn(callback, ...)
-            end)
+function GameAdapter.GetAllBoothListings()
+    local results = {}
+    local localUserId = Players.LocalPlayer and Players.LocalPlayer.UserId or 0
+    local boothsTable = GameAdapter.CollectBoothSources()
+
+    local boothCount = 0
+    for ownerId, booth in pairs(boothsTable) do
+        boothCount += 1
+        if ownerId ~= 0 and ownerId ~= localUserId and typeof(booth) == "table" then
+            local listings = booth.Listings or booth.Items or booth
+            if typeof(listings) == "table" then
+                for listingUID, rawListing in pairs(listings) do
+                    local norm = GameAdapter.NormalizeListing(ownerId, listingUID, rawListing)
+                    if norm then
+                        table.insert(results, norm)
+                    end
+                end
+            end
         end
     end
 
+    -- One-time diagnostic summary in F9 console so you immediately see what's detected
+    if not GameAdapter.DiagPrinted then
+        GameAdapter.DiagPrinted = true
+        Utils.log("Diag", string.format("Detected %d booths | %d active listings", boothCount, #results))
+        for i = 1, math.min(3, #results) do
+            local s = results[i]
+            Utils.log("DiagSample", string.format("#%d: %dx %s (%s) @ %s gems", i, s.quantity, s.id, s.class, Utils.formatNumber(s.unitPrice)))
+        end
+    end
+
+    return results
+end
+
+-- Hook Booths_Broadcast directly via RemoteEvent.OnClientEvent (no Client.Network required)
+function GameAdapter.SubscribeBoothUpdates(onUpdateCallback)
     local evt = GameAdapter.GetRemote(GameAdapter.Remotes.BoothUpdateEvt)
     if evt and evt:IsA("RemoteEvent") then
-        return evt.OnClientEvent:Connect(function(...)
-            task.spawn(callback, ...)
+        return evt.OnClientEvent:Connect(function(payload, ...)
+            -- Update LiveBooths cache if payload contains booth state
+            if typeof(payload) == "table" then
+                for key, booth in pairs(payload) do
+                    if typeof(booth) == "table" then
+                        local ownerId = tonumber(booth.PlayerID or booth.Owner or booth.UserId or key) or 0
+                        if ownerId ~= 0 then
+                            if booth.Listings == nil and next(booth) == nil then
+                                GameAdapter.LiveBooths[ownerId] = nil
+                            else
+                                GameAdapter.LiveBooths[ownerId] = booth
+                            end
+                        end
+                    end
+                end
+            end
+            task.spawn(onUpdateCallback)
         end)
     end
+    Utils.warn("GameAdapter", "Booths_Broadcast RemoteEvent not found in ReplicatedStorage.Network")
     return nil
 end
 
+-- Purchase Listing (supports both PS99 remote signatures)
 function GameAdapter.PurchaseListing(listing, buyQty)
     buyQty = math.clamp(tonumber(buyQty) or listing.quantity, 1, listing.quantity)
 
-    local ok, success, errMsg = GameAdapter.InvokeRemote(
+    -- Signature 1: InvokeServer(sellerUserId, { [listingUID] = buyQty })
+    local ok1, res1, err1 = GameAdapter.InvokeDirect(
         GameAdapter.Remotes.BoothPurchase,
         listing.sellerId,
         { [listing.listingUID] = buyQty }
     )
-
-    if ok and success == true then
+    if ok1 and res1 == true then
         return true, nil
     end
 
-    if not ok or (success == nil and errMsg == nil) then
-        local ok2, success2, errMsg2 = GameAdapter.InvokeRemote(
-            GameAdapter.Remotes.BoothPurchase,
-            listing.sellerId,
-            listing.listingUID,
-            buyQty
-        )
-        if ok2 and success2 == true then
-            return true, nil
-        end
-        return false, tostring(errMsg2 or success2 or "Purchase rejected")
+    -- Signature 2: InvokeServer(sellerUserId, listingUID)
+    local ok2, res2, err2 = GameAdapter.InvokeDirect(
+        GameAdapter.Remotes.BoothPurchase,
+        listing.sellerId,
+        listing.listingUID
+    )
+    if ok2 and res2 == true then
+        return true, nil
     end
 
-    return false, tostring(errMsg or success or "Purchase failed")
+    return false, tostring(err1 or res1 or err2 or res2 or "Purchase rejected")
 end
 
 function GameAdapter.SearchTradingTerminal(className, itemId, pt, shiny, tier)
@@ -567,7 +561,7 @@ function GameAdapter.SearchTradingTerminal(className, itemId, pt, shiny, tier)
         sh = shiny and true or nil,
         tn = tier,
     }
-    local ok, result = GameAdapter.InvokeRemote(
+    local ok, result = GameAdapter.InvokeDirect(
         GameAdapter.Remotes.TerminalSearch,
         className,
         HttpService:JSONEncode(payload),
@@ -581,7 +575,7 @@ function GameAdapter.SearchTradingTerminal(className, itemId, pt, shiny, tier)
 end
 
 --------------------------------------------------------------------------------
--- 6. LAZY DYNAMIC RAP RESOLVER (ONLY CALLED WHEN NEEDED)
+-- 6. LAZY DYNAMIC RAP RESOLVER
 --------------------------------------------------------------------------------
 local RAPService = {
     Cache = {},
@@ -589,14 +583,7 @@ local RAPService = {
 }
 
 local function makeRAPKey(className, itemId, pt, shiny, tn)
-    return string.format(
-        "%s|%s|%d|%s|%s",
-        tostring(className),
-        tostring(itemId),
-        tonumber(pt) or 0,
-        shiny and "1" or "0",
-        tostring(tn or "")
-    )
+    return string.format("%s|%s|%d|%s|%s", tostring(className), tostring(itemId), tonumber(pt) or 0, shiny and "1" or "0", tostring(tn or ""))
 end
 
 function RAPService.GetRAP(listing)
@@ -649,7 +636,7 @@ function RAPService.GetRAP(listing)
 end
 
 --------------------------------------------------------------------------------
--- 7. PRE-COMPILED O(1) RULE MATCHER (LAZY RAP EVALUATION)
+-- 7. O(1) PRE-COMPILED RULE MATCHER (STRICT Tier=0 & Shiny=false CHECKS)
 --------------------------------------------------------------------------------
 local Matcher = {
     ItemsByClassAndId = {},
@@ -748,7 +735,6 @@ local function checkTierAndShiny(rule, listing)
     return true
 end
 
--- Evaluates MaxPrice FIRST; only resolves RAP if PercentageProfit > 0
 local function evaluatePriceLazy(rule, listing)
     local unitPrice = listing.unitPrice
 
@@ -779,7 +765,7 @@ function Matcher.Evaluate(listing, currentGems)
         local qty  = math.clamp(desiredQty, 1, listing.quantity)
         local cost = listing.unitPrice * qty
 
-        if currentGems < cost or (currentGems - cost) < minGems then
+        if currentGems > 0 and (currentGems < cost or (currentGems - cost) < minGems) then
             local spendable = currentGems - minGems
             if spendable >= listing.unitPrice and qty > 1 then
                 local affordQty = math.floor(spendable / listing.unitPrice)
@@ -805,7 +791,7 @@ function Matcher.Evaluate(listing, currentGems)
         }
     end
 
-    -- PRIORITY 1: O(1) lookup for specific `Items`
+    -- PRIORITY 1: Specific `Items`
     local itemRules = Matcher.ItemsByClassAndId[lowClass .. "|" .. lowId] or Matcher.ItemsByIdOnly[lowId]
     if itemRules then
         for _, rule in ipairs(itemRules) do
@@ -815,9 +801,7 @@ function Matcher.Evaluate(listing, currentGems)
                     local desiredQty = listing.quantity
                     if rule.MaxInInventory > 0 then
                         local owned = GameAdapter.GetOwnedCount(listing.class, listing.id, rule.Tier, rule.Shiny)
-                        if owned >= rule.MaxInInventory then
-                            continue
-                        end
+                        if owned >= rule.MaxInInventory then continue end
                         desiredQty = math.min(listing.quantity, rule.MaxInInventory - owned)
                     end
                     local res = finalize(rule, "Items", reason, rap, profitPct, desiredQty)
@@ -841,7 +825,7 @@ function Matcher.Evaluate(listing, currentGems)
         return nil
     end
 
-    -- PRIORITY 2: Pet `Extras` (only checked if any pet extra is enabled)
+    -- PRIORITY 2: Pet `Extras`
     if Matcher.HasPetExtras and lowClass == "pet" then
         local petCat = GameAdapter.GetPetExtraCategory(listing.class, listing.id)
         if petCat and Matcher.ExtrasCompiled[petCat] then
@@ -866,7 +850,7 @@ function Matcher.Evaluate(listing, currentGems)
 end
 
 --------------------------------------------------------------------------------
--- 8. ASYNC DISCORD WEBHOOK REPORTER (RESOLVES RAP & THUMBNAIL OFF-THREAD)
+-- 8. ASYNC DISCORD WEBHOOK REPORTER
 --------------------------------------------------------------------------------
 local WebhookService = {
     ThumbnailCache = {},
@@ -939,9 +923,7 @@ function WebhookService.ResolveColor(listing)
     local entry = GameAdapter.GetDirectoryEntry(listing.class, listing.id)
     if typeof(entry) == "table" and entry.rarity then
         local rName = typeof(entry.rarity) == "table" and entry.rarity.DisplayName or tostring(entry.rarity)
-        if RarityColors[rName] then
-            return RarityColors[rName]
-        end
+        if RarityColors[rName] then return RarityColors[rName] end
     end
     return RarityColors.Basic
 end
@@ -955,9 +937,7 @@ function WebhookService.FormatVariant(listing)
     else
         table.insert(parts, "Tier " .. tostring(listing.tier))
     end
-    if listing.shiny then
-        table.insert(parts, "Shiny")
-    end
+    if listing.shiny then table.insert(parts, "Shiny") end
     return table.concat(parts, " | ")
 end
 
@@ -968,8 +948,7 @@ function WebhookService.SendSnipeNotification(listing, matchInfo, remainingGems)
 
     task.spawn(function()
         pcall(function()
-            -- Resolve RAP off the hot path if MaxPrice matched without fetching RAP
-            local rap = (matchInfo.rap > 0) and matchInfo.rap or RAPService.GetRAP(listing)
+            local rap       = (matchInfo.rap > 0) and matchInfo.rap or RAPService.GetRAP(listing)
             local rapTotal  = rap * matchInfo.buyQty
             local gemsSaved = (rapTotal > 0) and (rapTotal - matchInfo.totalCost) or 0
             local profitPct = (rap > 0) and (((rap - listing.unitPrice) / rap) * 100) or 0
@@ -998,9 +977,7 @@ function WebhookService.SendSnipeNotification(listing, matchInfo, remainingGems)
                 timestamp = DateTime.now():ToIsoDate(),
             }
 
-            if thumbUrl then
-                embed.thumbnail = { url = thumbUrl }
-            end
+            if thumbUrl then embed.thumbnail = { url = thumbUrl } end
 
             Utils.safeHttpRequest({
                 Url     = url,
@@ -1013,7 +990,7 @@ function WebhookService.SendSnipeNotification(listing, matchInfo, remainingGems)
 end
 
 --------------------------------------------------------------------------------
--- 9. SMART SERVER HOPPER & TRADING PLAZA NAVIGATION (NON-BLOCKING I/O)
+-- 9. SMART SERVER HOPPER & TRADING PLAZA NAVIGATION
 --------------------------------------------------------------------------------
 local ServerHopper = {
     IsTeleporting = false,
@@ -1077,11 +1054,8 @@ end
 
 function ServerHopper.PickTargetPlaceIds()
     local hopType = string.lower(tostring(Settings.ServerHop.Type or "Both"))
-    if hopType == "normal" then
-        return { GameAdapter.PlaceIds.NormalPlaza }
-    elseif hopType == "pro" then
-        return { GameAdapter.PlaceIds.ProPlaza }
-    end
+    if hopType == "normal" then return { GameAdapter.PlaceIds.NormalPlaza }
+    elseif hopType == "pro" then return { GameAdapter.PlaceIds.ProPlaza } end
     if GameAdapter.IsInProPlaza() then
         return { GameAdapter.PlaceIds.NormalPlaza, GameAdapter.PlaceIds.ProPlaza }
     end
@@ -1113,29 +1087,19 @@ function ServerHopper.FetchBestServer(placeId)
             end
         end
 
-        if #candidates >= 5 or not body.nextPageCursor then
-            break
-        end
+        if #candidates >= 5 or not body.nextPageCursor then break end
         cursor = body.nextPageCursor
         task.wait(0.15)
     end
 
-    table.sort(candidates, function(a, b)
-        return a.playing > b.playing
-    end)
-
+    table.sort(candidates, function(a, b) return a.playing > b.playing end)
     return candidates[1] and candidates[1].id or nil
 end
 
 function ServerHopper.SafeTeleport(placeId, jobId)
-    if ServerHopper.IsTeleporting then
-        return false
-    end
-
+    if ServerHopper.IsTeleporting then return false end
     ServerHopper.IsTeleporting = true
-    if jobId then
-        ServerHopper.Visited[jobId] = os.time()
-    end
+    if jobId then ServerHopper.Visited[jobId] = os.time() end
     ServerHopper.SaveVisitedAsync()
     ServerHopper.QueueReinject()
 
@@ -1158,16 +1122,12 @@ function ServerHopper.SafeTeleport(placeId, jobId)
         return false
     end
 
-    task.delay(15, function()
-        ServerHopper.IsTeleporting = false
-    end)
+    task.delay(15, function() ServerHopper.IsTeleporting = false end)
     return true
 end
 
 function ServerHopper.TryTradingTerminalHop()
-    if typeof(Settings.Items) ~= "table" or #Settings.Items == 0 then
-        return false
-    end
+    if typeof(Settings.Items) ~= "table" or #Settings.Items == 0 then return false end
 
     local count = #Settings.Items
     for _ = 1, count do
@@ -1195,19 +1155,13 @@ end
 
 function ServerHopper.HopNow()
     if ServerHopper.IsTeleporting then return end
-
-    if GameAdapter.IsInAnyPlaza() and ServerHopper.TryTradingTerminalHop() then
-        return
-    end
+    if GameAdapter.IsInAnyPlaza() and ServerHopper.TryTradingTerminalHop() then return end
 
     local placeIds = ServerHopper.PickTargetPlaceIds()
     for _, placeId in ipairs(placeIds) do
         local bestJobId = ServerHopper.FetchBestServer(placeId)
-        if bestJobId and ServerHopper.SafeTeleport(placeId, bestJobId) then
-            return
-        end
+        if bestJobId and ServerHopper.SafeTeleport(placeId, bestJobId) then return end
     end
-
     ServerHopper.SafeTeleport(placeIds[1], nil)
 end
 
@@ -1219,7 +1173,7 @@ TeleportService.TeleportInitFailed:Connect(function(player, result, errMsg)
 end)
 
 --------------------------------------------------------------------------------
--- 10. FAST BOOTH SCANNER & ZERO-LATENCY PURCHASE ENGINE
+-- 10. FAST BOOTH SCANNER & PURCHASE ENGINE
 --------------------------------------------------------------------------------
 local Sniper = {
     DebounceUIDs  = {},
@@ -1250,9 +1204,7 @@ function Sniper.SetDebounce(uid, duration)
 end
 
 function Sniper.ProcessListing(listing)
-    if not listing or Sniper.IsDebounced(listing.listingUID) then
-        return
-    end
+    if not listing or Sniper.IsDebounced(listing.listingUID) then return end
 
     local serverNow = workspace:GetServerTimeNow()
     if listing.readyTime > 0 and listing.readyTime > serverNow then
@@ -1269,16 +1221,17 @@ function Sniper.ProcessListing(listing)
 
     local currentGems = Sniper.GetFastGems()
     local matchInfo = Matcher.Evaluate(listing, currentGems)
-    if not matchInfo then
-        return
-    end
+    if not matchInfo then return end
 
-    -- Refresh live gems right before committing to a buy
-    currentGems = GameAdapter.GetDiamonds()
-    Sniper.CachedGems = currentGems
-    Sniper.LastGemSync = os.clock()
-    if currentGems < matchInfo.totalCost or (currentGems - matchInfo.totalCost) < (tonumber(Settings.MinimumGems) or 0) then
-        return
+    local liveGems = GameAdapter.GetDiamonds()
+    if liveGems > 0 then
+        currentGems = liveGems
+        Sniper.CachedGems = liveGems
+        Sniper.LastGemSync = os.clock()
+        if currentGems < matchInfo.totalCost or (currentGems - matchInfo.totalCost) < (tonumber(Settings.MinimumGems) or 0) then
+            Utils.log("SkipGems", listing.id, "Need:", matchInfo.totalCost, "Have:", currentGems)
+            return
+        end
     end
 
     local sinceLastBuy = os.clock() - Sniper.LastBuyTime
@@ -1289,26 +1242,14 @@ function Sniper.ProcessListing(listing)
     if ScriptMeta.DryRun then
         Sniper.SetDebounce(listing.listingUID, ScriptMeta.BoughtUIDCooldown)
         Sniper.LastActivity = os.clock()
-        Utils.log(
-            "DRY-RUN MATCH",
-            string.format(
-                "%dx %s (%s) | Tier=%s Shiny=%s | Price=%s/ea | Rule=%s",
-                matchInfo.buyQty,
-                listing.id,
-                listing.class,
-                tostring(listing.tier),
-                tostring(listing.shiny),
-                Utils.formatNumber(listing.unitPrice),
-                matchInfo.source
-            )
-        )
+        Utils.log("DRY-RUN MATCH", string.format("%dx %s @ %s gems", matchInfo.buyQty, listing.id, Utils.formatNumber(listing.unitPrice)))
         WebhookService.SendSnipeNotification(listing, matchInfo, currentGems)
         return
     end
 
-    -- Fire purchase immediately; handle response asynchronously so other booths aren't blocked
     Sniper.SetDebounce(listing.listingUID, ScriptMeta.FailedUIDCooldown)
     Sniper.LastBuyTime = os.clock()
+    Utils.log("Buying", string.format("%dx %s from Seller %d @ %s/ea...", matchInfo.buyQty, listing.id, listing.sellerId, Utils.formatNumber(listing.unitPrice)))
 
     task.spawn(function()
         local bought, err = GameAdapter.PurchaseListing(listing, matchInfo.buyQty)
@@ -1319,19 +1260,10 @@ function Sniper.ProcessListing(listing)
             Sniper.CachedGems = gemsAfter
             Sniper.LastGemSync = os.clock()
 
-            Utils.log(
-                "BOUGHT",
-                string.format(
-                    "%dx %s for %s | Rule=%s",
-                    matchInfo.buyQty,
-                    listing.id,
-                    Utils.formatNumber(matchInfo.totalCost),
-                    matchInfo.source
-                )
-            )
+            Utils.log("BOUGHT", string.format("%dx %s for %s gems!", matchInfo.buyQty, listing.id, Utils.formatNumber(matchInfo.totalCost)))
             WebhookService.SendSnipeNotification(listing, matchInfo, gemsAfter)
         else
-            Utils.log("BuySkipped", listing.id, "Reason:", tostring(err))
+            Utils.warn("BuyFailed", listing.id, "Reason:", tostring(err))
         end
     end)
 end
@@ -1366,7 +1298,7 @@ local function initAntiAFK()
 end
 
 --------------------------------------------------------------------------------
--- 12. ULTRA-FAST BOOTSTRAP (0.1s POLLING, NO BLOCKING LOADS)
+-- 12. INSTANT BOOTSTRAP (ZERO BLOCKING REQUIRES)
 --------------------------------------------------------------------------------
 local function bootstrap()
     local t0 = os.clock()
@@ -1380,12 +1312,8 @@ local function bootstrap()
         task.wait(0.05)
     end
 
-    -- Tight 0.1s check for core modules & save data (no 1-8s sleep delays)
-    while true do
-        if GameAdapter.InitCore() and GameAdapter.GetSaveData() ~= nil then
-            break
-        end
-        task.wait(0.1)
+    while not GameAdapter.InitFast() do
+        task.wait(0.05)
     end
 
     initAntiAFK()
@@ -1393,7 +1321,7 @@ local function bootstrap()
     ServerHopper.LoadVisitedAsync()
 
     if not GameAdapter.IsInAnyPlaza() then
-        Utils.log("Loader", "Not in Trading Plaza. Traveling now...")
+        Utils.log("Loader", "Not in Trading Plaza (" .. tostring(game.PlaceId) .. "). Traveling now...")
         ServerHopper.HopNow()
         return
     end
@@ -1404,36 +1332,33 @@ local function bootstrap()
     Utils.log(
         "Loader",
         string.format(
-            "Ready in %s (booted in %.2fs) | Gems: %s",
+            "Ready in %s (booted in %.2fs) | LIVE=%s | Gems: %s",
             GameAdapter.GetCurrentPlazaLabel(),
             os.clock() - t0,
+            tostring(not ScriptMeta.DryRun),
             Utils.formatNumber(Sniper.CachedGems)
         )
     )
 
-    -- Immediate first scan
+    -- Subscribe to live booth stream FIRST, then run immediate scan
+    GameAdapter.SubscribeBoothUpdates(function()
+        Sniper.ScanAllBooths()
+    end)
+
     Sniper.ScanAllBooths()
 
-    -- Warm up lazy modules in the background after initial scan completes
+    -- Background warmup of optional modules
     task.defer(function()
         GameAdapter.GetRAPCmds()
         GameAdapter.GetItemsModule()
         GameAdapter.GetDirectory()
     end)
 
-    -- Live event-driven booth updates
-    GameAdapter.SubscribeBoothUpdates(function()
-        Sniper.ScanAllBooths()
-    end)
-
-    -- Fast periodic scan + Server Hop loop
     task.spawn(function()
         while _G.__PS99_BOOTH_SNIPER_RUNNING do
             task.wait(ScriptMeta.ScanLoopInterval)
-
             if not ServerHopper.IsTeleporting then
                 Sniper.ScanAllBooths()
-
                 if Settings.ServerHop and Settings.ServerHop.Enabled then
                     if (os.clock() - Sniper.LastActivity) >= ScriptMeta.ServerHopDelay then
                         Utils.log("ServerHop", "Idle threshold reached. Hopping...")
