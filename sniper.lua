@@ -15,7 +15,7 @@ _G.__PS99_BOOTH_SNIPER_RUNNING = true
 local ScriptMeta = {
     Version            = "1.1.0",
     Debug              = true,  -- Console logs for scans & matches
-    DryRun             = true,  -- Set to false when ready to spend real gems
+    DryRun             = false,  -- Set to false when ready to spend real gems
     LoaderURL          = "https://raw.githubusercontent.com/Surajkolpeyoutuber/ExecBoothsSniper/main/sniper.lua",
 
     -- Fast Pacing & Anti-Detection Guardrails
